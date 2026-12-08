@@ -1,0 +1,816 @@
+# Spec 4 Tasks — Checkout (Commerce Foundation, Phase 2)
+
+## A. Foundations (contracts, domain, read models)
+
+- [ ] 2. **Checkout domain layer (pure, no I/O)** — PROCEED (interim only)
+  - **Objective:** `InterimAmount` composition (`subtotal + deliveryCharge`, integer cents, no
+    floats; prices/charge injected); contact value objects (`CustomerName`, `EmailAddress`,
+    `TelephoneNumber` — structural only); `SouthAfricanDeliveryAddress` (structural/
+    completeness only, no serviceability); terms-acceptance predicate + accepted-terms-evidence
+    value shape.
+  - **Dependencies:** none (Task 1 not required for pure domain).
+  - **Files:** `src/domain/checkout/`.
+  - **Boundaries:** no framework/provider/Prisma; **no tax logic**; telephone requiredness is a
+    **parameter**, not a baked default; no courier rules.
+  - **Acceptance:** interim-amount math exact in cents; predicates pure; value objects reject
+    malformed structure.
+  - **Tests/verify:** domain unit tests (Task 3).
+  - **BLOCKED(UQ-1):** any final-payable/tax rule. **CONDITIONAL(UQ-4):** telephone-required
+    predicate parameter. **CONDITIONAL(UQ-3):** accepted-terms-evidence shape specifics.
+  - _Requirements: FR-3, FR-3a, FR-5, FR-11, FR-11b, FR-17, PM-equiv. Design: §2.1._
+
+- [ ] 4. **Checkout read models + Zod schemas (client-facing view vs server-only evidence)** — PROCEED (interim); final-payable field BLOCKED(UQ-1)
+  - **Objective:** Define read models as **two clearly separated shapes** so server-only
+    evidence can never leak into the client view merely because it exists in an internal model:
+    - **Client-facing view (what the UI/response receives):** `CheckoutLineReadModel`,
+      `CheckoutSummaryReadModel` (per Design §8: line facts; `subtotalCents`,
+      `deliveryChargeCents|null`, `interimAmountCents|null`, `isFinalPayable:false` pinned,
+      `quote{status,validUntil?,stale}`, `priceAcknowledgementRequired`, `anyPriceUpdated`,
+      `notices[]`), and a **client** step view exposing only
+      `{ step, contact?, deliveryAddress?, termsAccepted: boolean, privacyNotice:{ref,version} }`.
+      The client view carries the **acceptance state** (`termsAccepted`) and the **privacy-
+      notice presentation** info only.
+    - **Server-only evidence (never serialised to the client):** a separate internal shape
+      holding the server-determined `applicableTermsVersion` and authoritative `acceptedAt`
+      timestamp (and any future evidence fields). This is produced/consumed server-side only
+      and is explicitly **excluded** from the client-facing schema.
+  - **Dependencies:** Task 2.
+  - **Files:** `src/application/checkout/read-models.ts` (client-facing, Zod-validated at the
+    boundary) + an internal server-only evidence type (not exported to UI/response).
+  - **Boundaries:** **no** `finalPayableCents`/tax field; no discount line; images via Spec 2
+    `MediaProvider` view-mapper (mediaRef+alt only). The **client-facing schema MUST NOT
+    include** `applicableTermsVersion`/`acceptedAt` or any server-only evidence field; the
+    server determines the applicable terms version and authoritative acceptance timestamp
+    (client input cannot establish them).
+  - **Acceptance (testable):** client-facing schema validates and **omits** server-only
+    evidence fields (a test asserts they are absent from the serialised client view);
+    `isFinalPayable` literal `false`; `privacyNotice` is presentation-only (not a consent);
+    `termsAccepted` reflects acceptance state only.
+  - **Tests/verify:** schema unit tests (incl. a leakage test that server-only evidence never
+    appears in the client view); typecheck.
+  - **BLOCKED(UQ-1):** final-payable/tax field. **CONDITIONAL(UQ-3):** server-only evidence
+    **shape, storage, retention, and legal details** (fields beyond version+timestamp, and
+    where/how long they persist) — not finalised here.
+  - _Requirements: FR-9, FR-10, FR-12, FR-12a, FR-17, PR-2, PR-3, S-6. Design: §5.7, §8._
+
+## B. Application orchestration
+
+- [ ] 8. **Interim-amount computation + single monetary-input policy** — PROCEED (interim); final payable BLOCKED(UQ-1)
+  - **Objective:** Server recomputes `interim = subtotal + deliveryCharge` in integer ZAR
+    cents from trusted sources only. Any client-supplied monetary/availability field is
+    **ignored and recomputed** (not rejected for being present); client cannot influence the
+    amount. Summary labels value as **interim**; never "total to pay"/final; no tax line; tax
+    not assumed zero.
+  - **Dependencies:** Tasks 4, 6, 9 (quote).
+  - **Boundaries:** `isFinalPayable:false` pinned; no tax/discount computation.
+  - **Acceptance (testable):** AC-8 (forged price/delivery/subtotal/total/availability ignored
+    and recomputed; request not failed merely for carrying them; client cannot change total).
+  - **Tests/verify:** application + security tests (Tasks 21, 23).
+  - **BLOCKED(UQ-1):** any final-payable amount or handoff of one. **CONDITIONAL(UQ-1):** tax
+    display representation.
+  - _Requirements: FR-11, FR-11a, FR-11b, FR-12, FR-12a, S-1, S-2, AC-8. Design: §5.4._
+
+- [ ] 9. **Shipping-quote interaction + quote invalidation** — PROCEED (consume); rules owned by Shipping
+  - **Objective:** `requestQuote(address, revalidatedCart)` via DEP-SHIPPING; consume the
+    trusted `deliveryChargeCents`. Bind the quote to **quote-relevant inputs** (address + the
+    cart lines/quantities affecting delivery). **Any change to address or a quote-relevant cart
+    input invalidates the quote** → clear it, require a fresh quote before summary total and
+    submit; never reuse a stale charge. At submit, **server-side verify** the quote is unexpired
+    and still matches current inputs using the eventual Shipping contract's authoritative rules.
+  - **Dependencies:** Task 1.
+  - **Boundaries:** Checkout never computes/guesses a charge; invents no serviceability/rate/
+    validity rules; `NOT_SERVICEABLE` blocks progression; `UNAVAILABLE` → safe recoverable
+    error, no fabricated charge.
+  - **Acceptance (testable):** AC-6 (not-serviceable blocks); AC-7 (expired/failed/stale →
+    re-request or block, never stale/fabricated charge).
+  - **Tests/verify:** application tests with a dev/test shipping stub (Task 21).
+  - **CONDITIONAL(UQ-2):** authoritative validity/serviceability rules come from Shipping; stub
+    proves Checkout's handling only, not Shipping's authority.
+  - _Requirements: FR-6, FR-13, FR-14, FR-15, AC-6, AC-7. Design: §5.3._
+
+- [ ] 10. **Terms acceptance + separate privacy-notice presentation** — PROCEED (structure); specifics CONDITIONAL(UQ-3)
+  - **Objective:** Require explicit terms acceptance (unticked by default) as a submit gate.
+    Present a **separate privacy notice** (information obligation, distinct from terms; not a
+    second consent — do not invent additional consent). Server determines the applicable terms
+    **version** and records the authoritative acceptance **timestamp**; client input signals
+    intent only and cannot establish authoritative version/timestamp.
+  - **Dependencies:** Tasks 4, 5.
+  - **Boundaries:** no new consent types; client version/timestamp not trusted as authoritative.
+  - **Acceptance (testable):** AC-9 (missing acceptance blocks accessibly); privacy notice
+    presented and distinct from acceptance.
+  - **Tests/verify:** application + component tests (Tasks 21, 22).
+  - **CONDITIONAL(UQ-3):** exact legal wording, lawful basis, evidence-retention, and where
+    evidence is authoritatively stored (Checkout vs Orders record).
+  - _Requirements: FR-17, PR-2, S-1, S-3, AC-9. Design: §5.7, §8._
+
+- [ ] 11. **In-flight checkout state + privacy-conscious temporary preservation** — PROCEED (invariants); mechanism/retention CONDITIONAL(UQ-3)
+  - **Objective:** Preserve entered contact/address and quote context across validation errors
+    and normal navigation within the **active checkout** (short-lived). Keep it server-side,
+    scoped to the existing Spec 3 guest token.
+  - **Dependencies:** Tasks 4, 6.
+  - **Buildable now (PROCEED, no new storage):** preserve entered data **within a response
+    cycle** without any unapproved store, re-rendering only **safely allowlisted** fields:
+    - (a) On a validation error, re-render the step with the customer's **known checkout form
+      fields** (an explicit allowlist: name, email, telephone, and the SA delivery-address
+      fields) populated from the submission — **including fields that failed validation**, so
+      the customer can correct them, provided each value is **escaped/encoded for safe
+      rendering** (no raw HTML/script execution). This is scoped, allowlisted echo — **not**
+      indiscriminate echoing of arbitrary/untrusted request payload keys.
+    - (b) Carry those same allowlisted fields through **normal in-request/same-navigation step
+      rendering** (server round-trips that already carry the submitted fields).
+    - Fields **not** on the allowlist (and any monetary/availability/idempotency inputs) are
+      never echoed back; monetary/availability values are ignored and recomputed (Task 8).
+    - This needs no cross-request store and is implementable today.
+  - **Conditional (CONDITIONAL(UQ-3)):** **durable cross-request / refresh persistence** of
+    entered data (surviving a reload or a return later) requires an approved storage mechanism
+    and retention duration — **not** chosen here. Do **not** promise refresh/cross-request
+    persistence until the approved mechanism supports it.
+  - **Boundaries (non-negotiable invariants):** PII **never** in a client-readable cookie (only
+    an opaque http-only/Secure/SameSite reference may exist); PII never in URLs, analytics, or
+    logs; minimal collection; the 30-day cart retention does **NOT** authorise retaining
+    checkout PII (neither its duration nor its existence grants checkout-PII retention).
+  - **Acceptance (testable):** AC-5 (**allowlisted** checkout form fields — incl. correctable
+    invalid ones, safely escaped — are preserved and re-rendered through **validation errors
+    and normal in-request navigation**; non-allowlisted/untrusted keys are **not** echoed);
+    PII-safety invariants hold (no PII in URLs/analytics/logs); no cross-request/refresh
+    persistence is asserted while UQ-3 is unresolved.
+  - **Tests/verify:** application tests (Task 21) + privacy tests (Task 23).
+  - **CONDITIONAL(UQ-3):** concrete durable storage mechanism and retention duration — do NOT
+    finalise; comply with eventual approved retention/legal decision.
+  - _Requirements: FR-4, FR-7, Decision 2, BR-10, PR-1..PR-5, S-6, AC-5. Design: §6._
+
+> **Idempotency is split into two tasks** so the immediately buildable, non-persistent
+> protections (12A) are separated from any behaviour that requires an unconfirmed state-storage
+> or reconciliation mechanism (12B). This keeps 12A buildable now and quarantines UQ-2-dependent
+> work.
+
+- [ ] 12B. **Signal derivation + semantics, cross-request reuse, uncertain-outcome recovery, and reconciliation** — CONDITIONAL(UQ-2)
+  - **Objective:** The retry/reconciliation behaviour that **depends on a confirmed state-
+    storage and/or reconciliation mechanism** and the eventual Orders contract. **This task
+    owns signal derivation AND the *meaningful signal semantics*** — i.e. deriving the signal
+    and deciding that a given value means "the same logical submission, safe to reuse" vs "a
+    genuinely new submission," and the
+    forwarding of the signal to `createPendingOrder` **with those semantics**. (12A provides
+    **only** the state-free single-handler usability guard; it does **not** derive, carry, or
+    forward any signal and cannot tell a retry from a new submission — that determination, and
+    the derivation itself, require knowing whether a prior attempt is outstanding, which needs
+    the approved Orders correlation/reconciliation contract and is owned entirely here.)
+    1. **Legitimate retry across requests/navigation/refresh reuses the same signal** for the
+       same logical submission (the signal is **derived here in 12B** and resolved against the
+       approved Orders correlation/reconciliation contract, read from a confirmed correlation
+       store where approved), never a freshly minted one.
+    2. **Matched signal reuse on uncertain outcome:** when a prior `createPendingOrder` outcome
+       is UNCERTAIN, a retry reuses the **same** signal so Orders can deduplicate — never a new
+       key.
+    3. **Never mint a new signal while a previous order-creation request may still be
+       outstanding** (unknown/uncertain). A new signal is created **only** when the server can
+       establish a **genuinely new** logical submission with **no** unresolved prior attempt.
+    4. **Safe-rejection when reconciliation is unavailable:** if the server cannot confirm
+       whether a prior attempt is resolved (no state store confirmed, or the Orders
+       reconciliation path is unavailable), Checkout MUST **reject safely** — present a safe,
+       recoverable "we're confirming your previous attempt" state, perform **no blind retry**,
+       and **not** mint a new signal or create a second request. It must not guess success or
+       failure.
+    5. **Reconcile via Orders where available:** authoritative resolution of an uncertain
+       outcome (did a pending order get created?) is obtained **from the Orders contract**;
+       Checkout only consumes that result.
+  - **Dependencies:** Task 12A (single-handler guard); the **Task 19 decision outcome**
+    (whether Checkout persistence is **approved or rejected** — 12B needs that decision either
+    way to know whether a non-authoritative correlation store exists); the **approved Orders
+    correlation/reconciliation contract**; and resolution of **UQ-2** (Orders contract shape +
+    reconciliation path). The dependency on the **Task 19 decision** is one-directional (12A →
+    19 → 12B) and does **not** form a cycle. A Task 19 decision of **"no Checkout persistence"
+    does not remove the Orders-contract gate** — 12B still requires the approved Orders contract
+    before it can be implemented; a store-approved decision additionally requires Task 19's
+    (additive, approval-gated) persistence. Only the actual persistence **implementation**
+    remains conditional on approval.
+  - **Boundaries:** **Orders is the sole owner of authoritative deduplication and uncertain-
+    outcome recovery.** Checkout adds **no** competing authoritative recovery mechanism and
+    **no** Checkout-owned authoritative idempotency persistence. Signal derivation, meaning, and
+    forwarding are owned here (not 12A) and only once UQ-2 + the Orders contract permit. Any
+    Checkout-side correlation is **non-authoritative** and remains approval-gated under Task 19.
+    Do **not** adopt an in-memory or ad-hoc store as a production solution.
+  - **Acceptance (testable, once unblocked):** rules 1–5 asserted against a recording/
+    configurable Orders stub, including the safe-rejection path when reconciliation is
+    unavailable; AC-13 (uncertain outcome → reuse signal, no blind retry, safe state); the
+    cross-request reuse path. Stub tests explicitly do **not** prove Orders' authoritative
+    guarantee (verified by Orders' own tests, FR-19a/FR-20).
+  - **Tests/verify:** application + security tests (Tasks 21, 23) — the cross-request /
+    uncertain-outcome / safe-rejection cases.
+  - **CONDITIONAL(UQ-2):** the storage approach and reconciliation path are unconfirmed; this
+    task is outlined now and finalised only after UQ-2 (and Task 19, if persistence is approved)
+    are resolved and approved.
+  - _Requirements: FR-19, FR-19a, FR-20, BR-9, AC-10, AC-13. Design: §5.1, §5.5._
+
+- [ ] 13. **`CheckoutService` use-cases (orchestration)** — PROCEED (dev/test structure); production submit + payment BLOCKED(UQ-1)
+  - **Objective:** `startCheckout`, `saveContact`, `saveDeliveryAddress`, `requestQuote`,
+    `getCheckoutSummary`, `submitCheckout`. Compose domain + read-through + quote + interim
+    amount + single-handler guard (12A) + typed error mapping + analytics emission.
+  - **Idempotency alignment (dev/test orchestration does NOT implement or forward a signal):**
+    before Task 12B is approved, the dev/test `submitCheckout` path **MUST NOT implement or
+    forward an idempotency signal through the Orders contract call** — the `createPendingOrder`
+    invocation carries **no idempotency signal/field** (the contract's idempotency parameter,
+    if any, is left unset/omitted). 12A defines no signal; derivation/semantics/forwarding are
+    12B/CONDITIONAL(UQ-2). If a test needs a correlation value, it is kept **local to the test
+    harness or passed explicitly outside the contract call** (e.g. a test-only tag), never
+    threaded through `createPendingOrder` as a dedup key. No retry-vs-new logic, cross-request
+    reuse, or reconciliation is implemented here, and **no substitute mechanism is invented.**
+    The
+    **UNCERTAIN** branch and any retry are deferred to **12B**; until 12B, the dev/test path
+    surfaces an uncertain result as a safe, recoverable state with **no blind retry and no new
+    key minted** (the authoritative handling is 12B + Orders).
+  - **Production boundary (UQ-1) — explicit separation:**
+    - **Dev/test stub orchestration** (the only path buildable now) exercises the flow against
+      **non-production** Orders/Payments/Shipping stubs, carrying the **interim amount flagged
+      interim**. Stubs never prove production readiness (BR-STUB-1..4).
+    - **No production path** may invoke `PaymentService.initiate` (or production order creation)
+      using `interimAmountCents` **or any amount not approved as the final payable**.
+    - **Production order creation and payment initiation remain BLOCKED** until **UQ-1** is
+      resolved and the **real Orders/Payments contracts accept the approved final-payable
+      representation**. The code path for production handoff is gated so it cannot execute with
+      the interim amount.
+  - **Dependencies:** Tasks 1, 5, 6, 7, 8, 9, 10, 11, 12A (12B CONDITIONAL(UQ-2) for signal
+    derivation/semantics + cross-request/uncertain recovery). (No self-dependency.)
+  - **Boundaries:** Application is the only layer combining live truth + contracts; no Prisma/
+    SDK here beyond the data/integration interfaces; no authoritative order/payment logic.
+  - **Acceptance (testable):** AC-1 (dev/test-stub happy path carrying the **interim** amount;
+    routes to **stubbed** payment, unverified); AC-2 (empty/expired cart at `startCheckout`
+    **or** at submit-time revalidation → order creation blocked, accessible route back to
+    cart/shop); AC-11 (success → handoff, pending only); **AC-12 (failed order creation —
+    buildable-now scope only):** a failed `createPendingOrder` attempt produces a **safe,
+    recoverable state**; customer-entered **allowlisted** data is preserved per the existing
+    approved scope (Task 11); and the handler **does not blindly retry or issue a second
+    `createPendingOrder` call within the same submit-request handler** (the single-handler
+    guard, Task 12A). These AC-12 tests do **NOT** claim cross-request duplicate prevention,
+    authoritative deduplication, or authoritative uncertain-outcome recovery. **Cross-request
+    retry protection and uncertain-outcome reconciliation remain CONDITIONAL(UQ-2), owned by
+    Task 12B + the approved Orders contract; Orders remains the sole owner of authoritative
+    deduplication and recovery.** AC-14 (payment not verified). **UQ-1 guard test:** a test
+    proves the **interim amount cannot reach a production payment handoff** — i.e. the
+    production initiation path refuses/aborts when given the interim amount (or any non-approved
+    final payable), and no production payment call occurs while UQ-1 is unresolved.
+  - **Tests/verify:** application tests with stubbed Orders/Payments/Shipping (Task 21),
+    including the UQ-1 production-boundary guard test.
+  - **BLOCKED(UQ-1):** production submit/handoff and any production payment initiation. Until
+    UQ-1 resolves, `submitCheckout` is exercised **only** against dev/test stubs with the
+    interim amount. **CONDITIONAL(UQ-2):** end-to-end against real contracts + meaningful
+    idempotency.
+  - _Requirements: FR-1, FR-2, FR-16, FR-18, FR-20, FR-21, FR-22, FR-23, FR-11b, AC-1, AC-11,
+    AC-12, AC-14. Design: §2.2, §4, §5.6._
+
+## C. Boundary (app routes / server actions), UI, cross-cutting
+
+- [ ] 14. **Server actions / route handlers + boundary validation** — PROCEED (shape/trust) ; state-validation CONDITIONAL(UQ-2)
+  - **Objective:** Checkout server actions/route handlers for the journey steps and submit;
+    Zod-validate all inputs (contact, SA address, terms acceptance, cart/token refs, any
+    idempotency correlation ref) at the boundary; call `CheckoutService`; map typed errors.
+    Telephone presence/required enforcement is a **parameter** (not a default).
+  - **Idempotency reference — two separated responsibilities:**
+    - **Buildable now (PROCEED):** the optional client-supplied idempotency reference is
+      **untrusted metadata**, not proof of a prior attempt, retry safety, or replay status.
+      Shape-check it leniently: a **valid-shaped** reference is retained as untrusted metadata
+      only; a **malformed** reference is **discarded/ignored and treated as absent** (it does
+      **not** fail the submission); an **absent** reference is simply absent. In **all three
+      cases** the handler MUST NOT infer prior-attempt state, MUST NOT derive a trusted signal
+      or retry-safety, and MUST NOT introduce any reference-based retry/rejection logic. **The
+      optional reference's shape or presence must never, on its own, reject or block an
+      otherwise-valid checkout submission.** This leniency applies **only** to the optional
+      idempotency metadata — all **actual checkout fields** (contact, delivery address, terms
+      acceptance, cart/token refs) are still fully validated and enforced per V-1..V-3 (not
+      weakened).
+    - **Conditional (CONDITIONAL(UQ-2)):** the **retry-vs-new determination** and any
+      **reconciliation** (deciding whether a prior attempt is outstanding, and the
+      no-blind-retry / no-new-key-while-a-prior-attempt-may-be-outstanding behaviour) are
+      deferred to **Task 12B** and the **approved Orders contract** — only once an
+      **authoritative** way to establish "a prior attempt may be outstanding" exists. Until
+      then, no server-side correlation lookup and no reference-driven blocking are implemented.
+  - **Dependencies:** Task 13 (12A single-handler guard; 12B CONDITIONAL(UQ-2) for the
+    retry/new determination + reconciliation).
+  - **Files:** `app/(store)/checkout/...` (actions/handlers).
+  - **Boundaries:** no Prisma/provider/contract SDK imports here; monetary/availability fields
+    ignored+recomputed (never trusted); the idempotency reference is **shape-validated and
+    untrusted**; **no prior-attempt state is inferred from it** and **no reference-based
+    rejection** is created here. Retry/new determination + reconciliation are CONDITIONAL(UQ-2).
+  - **Acceptance (testable):** AC-5 (invalid required details rejected safely, data preserved);
+    V-1..V-3 enforced for all actual checkout fields; and the optional idempotency reference is
+    covered **consistently across three cases** — **valid-shaped** (retained as untrusted
+    metadata, not acted on), **malformed** (discarded/treated as absent; submission still
+    succeeds if the actual fields are valid), **absent** (simply absent) — with **no**
+    prior-attempt inference and **no** reference-based rejection/blocking in any case.
+  - **Tests/verify:** application tests (Task 21) + security tests (Task 23, "reference is
+    untrusted; shape/presence does not establish prior-attempt state and does not block a
+    legitimate submission"); architecture-boundary (Task 20).
+  - **CONDITIONAL(UQ-4):** telephone required/optional enforcement. **CONDITIONAL(UQ-2):**
+    retry-vs-new determination + reconciliation (12B + Orders contract).
+  - _Requirements: FR-3, FR-3a, FR-5, FR-19, V-1..V-3, S-3, AC-5. Design: §5.1._
+
+- [ ] 16. **Analytics: checkout progression + abandonment via the allow-list (enumerated PROPOSAL)** — PROCEED (governance); exact event set requires approval under FR-24a
+  - **Objective:** Add a small, explicit set of checkout events to the existing
+    `AnalyticsProvider` allow-list via the existing guard pattern. The **five catalogue and
+    four cart events remain unchanged.** Each new event has a precisely observable trigger and
+    meaning (FR-24a); emit only from the Application layer; payloads carry **no PII** and **no
+    client-authoritative money**.
+  - **Approval note (traceability):** Requirements FR-24/FR-24a and Design §10 **require** such
+    events and fix the governance (observable triggers, no-PII, allow-list, abandonment as
+    inference) but **do not define exact event names, payloads, or meanings** — Design §10 lists
+    them only as *illustrative candidates*. The table below is therefore a **PROPOSAL requiring
+    your approval**, not an existing approved requirement. Names/fields are finalised only on
+    approval.
+  - **Proposed checkout events (all `observed` unless marked `inferred`):**
+
+  - **PII / monetary exclusions (every event):** no name, email, telephone, address, token, or
+    order reference; no unit price, subtotal, delivery charge, interim amount, or total; only
+    server-computed non-identifying counts/status strings as listed.
+  - **Observed vs inferred:** all events except `checkout_abandoned` fire on a **directly
+    observed server-side action**. `checkout_abandoned` is explicitly an **inference** from
+    observable progression (reached step without a later step); it MUST NOT be presented as
+    detection of a browser/tab close or dropped/disconnected session (AC-15a).
+  - **Proposed abandonment inference window + mechanism (CONDITIONAL — depends on unapproved
+    persistence/scheduling):**
+    - **Window (proposed):** a checkout is *inferred* abandoned when a `checkout_started` (or a
+      later step) was observed and **no** subsequent progression event is observed for the same
+      active checkout within a proposed inactivity window (e.g. a small number of hours — exact
+      value requires approval). This is an **inference**, never a detection of closure/drop.
+    - **Mechanism (CONDITIONAL):** producing the inference requires either (a) a scheduled/
+      batch job that compares the latest observed step against the window, or (b) a derived
+      analytics query over already-emitted progression events. Both options depend on
+      **unapproved** decisions: (a) needs scheduling infrastructure and a durable record of the
+      last observed step (persistence/retention — UQ-3) and is therefore **CONDITIONAL(UQ-3)**
+      and out of this spec's "no new infrastructure" default unless approved; (b) is preferred
+      as it needs no new persistence/scheduling, computing abandonment **downstream** from the
+      observed events rather than emitting a live `checkout_abandoned` event. **No live
+      abandonment event or scheduler is built here.** Which mechanism (and whether a discrete
+      `checkout_abandoned` event is emitted at all vs. derived downstream) is a **proposal
+      requiring approval**; the window value is likewise a proposal.
+    - **Safety:** the mechanism MUST NOT retain PII, MUST NOT claim closure/drop detection, and
+      MUST NOT introduce an ad-hoc persistence/scheduling mechanism without approval.
+  - **Dependencies:** Task 13 (and 9 for quote-result; 12A/13 for submit/order-result).
+  - **Boundaries:** five catalogue + four cart events unchanged; emit only from Application; no
+    event outside the approved union; the final union = 5 catalogue + 4 cart + the approved
+    subset of the above.
+  - **Acceptance (testable):** AC-15 (only allow-listed events; no PII/money in payloads);
+    AC-15a (each event fires on its defined observable trigger; `checkout_abandoned` is an
+    inference, not detection). An allow-list test proves no event outside the approved union is
+    emittable.
+  - **Tests/verify:** analytics allow-list + privacy tests (Task 23).
+  - **Pending approval:** the exact event names/payloads above are a proposal; adjust on review.
+  - _Requirements: AN-1..AN-4, FR-24, FR-24a, AC-15, AC-15a. Design: §10 (illustrative
+    candidates; this task proposes the concrete set)._
+
+## D. Checkout-owned persistence (conditional)
+
+- [ ] 19. **Checkout-owned persistence (non-authoritative) — PLAN ONLY** — CONDITIONAL(UQ-2/UQ-3); migration BLOCKED pending approval
+  - **Objective:** Decide whether Checkout persists any of its own minimal data: a
+    **non-authoritative** idempotency correlation and/or **accepted-terms evidence**. If (and
+    only if) approved, introduce it via an **additive** Prisma migration (UTF-8 no BOM; never
+    editing prior migrations), confined to `src/data/checkout`, returning plain row shapes.
+  - **Dependencies:** Task 10 (terms-evidence shape), Task 12A (the single-handler guard it is
+    adjacent to); resolution of UQ-2 (idempotency placement) and UQ-3 (terms-evidence storage/
+    retention). **Does NOT depend on Task 12B** — this task is the *decision/plan* that (partly)
+    **unblocks** 12B, not the reverse (dependency flows 12A → 19 → 12B; no cycle).
+  - **Sequence (explicit):** (1) **UQ-2 resolves** (Orders correlation/reconciliation contract
+    shape + whether cross-request state is needed) → (2) **persistence decision** here in Task
+    19 (does Checkout persist a non-authoritative correlation? yes/no, additively) → (3) **Task
+    12B** is finalised against that outcome. **If Checkout persistence is NOT approved, Task 12B
+    still requires an approved Orders correlation/reconciliation contract** — i.e. 12B is gated
+    on the Orders contract regardless of whether any Checkout-side store exists; the absence of
+    Checkout persistence does not unblock 12B on its own.
+  - **Boundaries:** **no authoritative order model**; no inventory/availability tables; no
+    Checkout-owned authoritative dedup/recovery; `db:verify` forbidden-table checks still pass.
+  - **Acceptance:** none until unblocked — this task is **planning only** now.
+  - **BLOCKED/CONDITIONAL:** idempotency-record placement **CONDITIONAL(UQ-2)**; terms-evidence
+    storage/retention **CONDITIONAL(UQ-3)**; any migration BLOCKED until these are resolved and
+    approved. If both resolve "no Checkout persistence", this task closes with a note (and 12B
+    then depends solely on the approved Orders contract).
+  - _Requirements: FR-18, T-3, MG-1..MG-4; constraints 1/4. Design: §7._
+
+## E. Testing, architecture, security, CI
+
+- [ ] 24. **Integration tests (DB-backed; CI `db-verification`)** — CONDITIONAL(on Task 19)
+  - **Objective:** DB-backed checkout integration tests cover **only** the persistence that is
+    **actually approved under Task 19**. Checkout-owned persistence is **not mandatory**: if
+    Task 19 resolves "no Checkout persistence," there is **nothing to integration-test here**
+    and the task closes with a note (no DB-backed checkout tests are required or implied).
+    Where persistence *is* approved, verify it + revalidation against real Postgres via existing
+    read paths. MUST NOT assert a Checkout-owned authoritative order model.
+  - **Dependencies:** Task 19 (and its UQ-2/UQ-3 resolution).
+  - **Boundaries:** no inventory/availability tables; forbidden-table checks still pass; no
+    implication that Checkout must own persistence.
+  - **Acceptance:** if persistence approved → its behaviours verified; else → task closes with
+    an explicit "Checkout persists nothing of its own" note and no DB-backed checkout tests.
+  - **Tests/verify:** `db-verification` job (only if Task 19 approves persistence).
+  - **CONDITIONAL(UQ-2/UQ-3):** scope depends entirely on the Task 19 outcome.
+  - _Requirements: T-3, MG-3, MG-4. Design: §7, §16._
+
+- [ ] 25. **E2E journey (CI, seeded data, dev/test stubs)** — PROCEED (dev/test-only); production E2E BLOCKED(UQ-1)/CONDITIONAL(UQ-2)
+  - **Objective:** Deterministic journey using **stubbed** Orders/Payments/Shipping: add →
+    cart → checkout → details → quote → review → accept terms (+ privacy notice presented) →
+    submit → stubbed pending-order handoff → routed to stubbed payment (**not yet verified**).
+    Include a quote-invalidation path (address/cart change forces re-quote) and the unavailable-
+    item block. Also include a **dev/test UNCERTAIN path**: the stub returns `UNCERTAIN` and the
+    UI shows a safe, recoverable "we're confirming your previous attempt" state — with **no
+    blind retry, no newly minted signal, and no cross-request recovery/reconciliation** (that
+    authoritative behaviour is Orders + Task 12B, CONDITIONAL(UQ-2), and is NOT exercised here).
+    Spec 3 cart E2E (add → view → update → remove) MUST remain green.
+  - **Dependencies:** Tasks 13–17.
+  - **Boundaries:** **dev/test-only** while UQ-1 unresolved — no production handoff; stubs never
+    production-authoritative; the UNCERTAIN path asserts only the safe-state display, never
+    retry recovery/reconciliation.
+  - **Acceptance:** AC-1 journey green on stubs; Spec 3 cart E2E green; quote-invalidation,
+    unavailable-item, and dev/test UNCERTAIN safe-state paths covered.
+  - **Tests/verify:** `test:e2e` (Playwright).
+  - **BLOCKED(UQ-1):** production end-to-end with a final payable. **CONDITIONAL(UQ-2):**
+    end-to-end against real Orders/Payments/Shipping.
+  - _Requirements: T-5, AC-1, FR-11b. Design: §15._
+
+- [ ] 27. **Definition of Done gate (Spec 4)** — PROCEED for DB-free/dev-stub portions; production DoD BLOCKED(UQ-1)
+  - **Objective:** format, lint (incl. boundary rules), strict typecheck, unit/component/axe/
+    architecture/security/analytics tests, production build, Storybook build, dependency audit
+    (DB-free); then db-verification where applicable; verify interim-amount handling and the
+    **UQ-1 production-boundary guard** (interim amount cannot reach a production payment
+    handoff), acknowledgement-vs-block, quote invalidation, idempotency **12A single-handler
+    guard (buildable)** with **12B signal derivation + semantics + cross-request/uncertain/
+    reconciliation CONDITIONAL(UQ-2)** and the dev/test UNCERTAIN safe-state (no blind retry,
+    no new signal, no reconciliation before 12B), terms + separate privacy notice, client-facing
+    read model excludes server-only evidence, PII safety, no-PII analytics (approved event
+    union; proposed set pending approval), accessibility (axe + manual AT), and catalogue/cart
+    regression.
+  - **Dependencies:** all prior tasks.
+  - **Acceptance:** every MUST requirement traceable to a passing test (except those explicitly
+    BLOCKED/CONDITIONAL on UQ-1..UQ-4).
+  - **BLOCKED(UQ-1):** "done for production" requires the approved tax treatment, the correct
+    final-payable calculation, and handoff via the real Orders/Payments contracts; not
+    achievable on stubs. **CONDITIONAL(UQ-2/UQ-3/UQ-4):** items noted per task.
+  - _Requirements: §28 DoD, FR-11b, BR-STUB-3. Design: §22, §24._
+
+## Deferred / conditional requirements (explicit)
+- **AC-17 (telephone enforcement):** cannot be finalised until **UQ-4**; Task 14 implements it
+  as a parameter and tests both modes without choosing a default.
+- **Final payable + production order/payment handoff:** **BLOCKED(UQ-1)** — Tasks 8, 13, 25, 27.
+- **Idempotency buildable-now vs state-dependent:** Task **12A** is **PROCEED** and limited to
+  the **single-handler usability guard only** (no signal derivation, no forwarding of a
+  meaningful signal, no refresh/cross-request protection, no replay rejection; not dependent on
+  Task 11's CONDITIONAL(UQ-3) storage). **Signal derivation and meaningful signal semantics are
+  deferred to Task 12B** because the approved Design §5.5 ties a signal's meaning to a
+  server-side state match and gates the retry rules on UQ-2 — there is no useful standalone
+  derivation contract that avoids retry identification. Task **12B** (**CONDITIONAL(UQ-2)**)
+  owns signal derivation, meaningful semantics (retry-vs-new), forwarding, cross-request/refresh
+  reuse, uncertain-outcome recovery, safe-rejection-when-reconciliation-unavailable, and
+  no-new-key-while-prior-outstanding — awaiting the Orders correlation/reconciliation contract
+  (and Task 19 if Checkout persistence is approved; if not approved, 12B still needs the
+  approved Orders contract). A client-carried reference's shape/presence is **never** evidence a
+  prior attempt exists, is never trusted, and never blocks a legitimate submission. No in-memory/
+  ad-hoc store is adopted as a production mechanism; Orders remains sole owner of authoritative
+  dedup + uncertain-outcome recovery.
+- **Checkout-owned persistence + its integration tests:** **CONDITIONAL(UQ-2/UQ-3)** — Tasks
+  19, 24; may close as "no persistence" if so decided. Any migration remains approval-gated
+  under Task 19.
+- **Analytics event set (Task 16):** the enumerated event names/payloads are a **PROPOSAL
+  requiring approval** (Requirements/Design fix the governance, not exact names); not an
+  existing approved requirement.
+- **Server-only terms evidence shape/storage/retention:** **CONDITIONAL(UQ-3)** — Task 4
+  separates the client-facing view from server-only evidence now; evidence specifics await UQ-3.
+- **Real end-to-end (not stub) verification:** **CONDITIONAL(UQ-2)** — Tasks 13, 25, 26.
+- **Tax representation / retention / legal wording:** **CONDITIONAL(UQ-1 / UQ-3)** — Tasks 8,
+  10, 11.
+
+## Notes / non-expansion
+- Checkout orchestrates Orders/Payments/Shipping via interfaces only; it implements none of
+  their authoritative responsibilities. Stubs are dev/test-only and never production-
+  authoritative (BR-STUB-1..4).
+- Interim amount (subtotal + delivery) is never the final payable; `isFinalPayable:false`
+  pinned; no tax assumed; final payable BLOCKED(UQ-1).
+- Checkout adds no authoritative dedup/recovery and no authoritative order model; Orders owns
+  those. Buildable-now idempotency (12A) is **only** the state-free single-handler usability
+  guard — **no signal generation/derivation, no meaningful signal forwarding, no retry
+  classification, no replay protection.** Signal derivation, meaning, forwarding, cross-request
+  reuse, uncertain-outcome recovery, and safe-rejection-when-reconciliation-unavailable are
+  **12B / CONDITIONAL(UQ-2)**. A new signal is never minted while a prior order-creation request
+  may be outstanding; no in-memory/ad-hoc store is a production mechanism.
+- No new inventory/availability tables; additive migration only if Task 19 is approved.
+
+## Definition of Done (summary; full criteria in requirements.md §28)
+All non-blocked MUST requirements satisfied and traceable to passing tests; DB-free gates +
+db-verification (where applicable) green; interim-amount handling, acknowledgement-vs-block,
+quote invalidation, idempotency retry rules, terms + separate privacy notice, PII safety, no-
+PII analytics, accessibility, and catalogue/cart regression verified. **Production readiness
+remains blocked on UQ-1 (tax + final payable) and the real Orders/Payments/Shipping contracts
+(UQ-2);** UQ-3 (legal/privacy/retention/evidence) and UQ-4 (telephone) resolved before their
+dependent tasks are finalised.
+
+---
+
+# Review Addendum — Pre-Approval Decision Package (additive; no task/AC/status change)
+
+> **This addendum is analysis only.** It adds no task, changes no existing task body,
+> acceptance criterion, dependency, ownership boundary, or status. The spec remains
+> **Tasks — DRAFT FOR REVIEW**. No open question (UQ-1..UQ-4) is resolved here; recommendations
+> are proposals requiring your decision. Nothing is implemented. Conditional requirements remain
+> conditional; dev/test stubs remain non-production.
+
+## A. Decision register — UQ-1 … UQ-4
+
+### UQ-1 — Tax treatment / final payable
+- **Decision required:** the authoritative VAT/tax treatment for a South-African launch — rate,
+  whether catalogue prices are tax-inclusive or tax-exclusive, how tax appears on the summary,
+  and the **definition of the final payable amount** handed to Orders/Payments.
+- **Impact if unresolved:** no production final-payable calculation and no production order
+  creation or payment initiation (the interim amount = subtotal + delivery is explicitly NOT a
+  final payable). Blocks Tasks 8 (final-payable portion), 13 (production submit/handoff), 25
+  (production E2E), 27 (production DoD). Dev/test flow with the interim amount is unaffected.
+- **Owner:** **YOU / product + finance/tax authority** (business + legal/finance decision —
+  cannot be resolved by technical design).
+- **Recommended option:** confirm **ZA VAT at the current statutory rate, with catalogue prices
+  treated as VAT-inclusive** and the summary showing a VAT breakdown line, final payable =
+  VAT-inclusive subtotal + delivery. **Reasoning:** VAT-inclusive display is the SA retail
+  norm and the least surprising for consumers; it keeps the final payable a simple sum once the
+  rate/inclusivity are confirmed. **This is a recommendation only — not assumed.** Until you
+  confirm, tax stays uncomputed and the final payable stays blocked.
+
+### UQ-2 — Orders / Payments / Shipping contract + dependency sequencing
+- **Decision required:** the authoritative **Orders** correlation/reconciliation contract
+  (how idempotency keys are issued/consumed, how an uncertain outcome is reconciled), plus the
+  sequencing/availability of the Orders, Payments, and Shipping specs.
+- **Impact if unresolved:** Task 12B (signal derivation, meaningful semantics, forwarding,
+  cross-request reuse, uncertain-outcome recovery, reconciliation) cannot be finalised; real
+  end-to-end verification (Tasks 13/25/26 production paths) is not possible; Task 19 persistence
+  placement cannot be decided. Authoritative deduplication and recovery remain Orders-owned and
+  unbuilt here.
+- **Owner:** **Mixed.** Sequencing/priority is **YOURS**; the contract shape is **technical
+  design within the future Orders spec** (not this spec). Checkout only consumes it.
+- **Recommended option:** sequence **Orders spec next (before Payments/Shipping production
+  integration)**, and have Orders **issue/own the idempotency key and the reconciliation
+  endpoint**, with Checkout forwarding an opaque key it does not interpret. **Reasoning:** Orders
+  already owns authoritative dedup/recovery (architectural boundary); letting Orders own the key
+  avoids a competing Checkout mechanism and lets 12B be a thin consumer. **Recommendation only.**
+
+### UQ-3 — Terms, privacy, legal obligations, retention, acceptance evidence
+- **Decision required:** the actual terms & privacy-notice content, lawful basis, the
+  **retention period** for checkout contact/address PII and for accepted-terms evidence, and
+  where acceptance evidence is authoritatively stored (Checkout vs the Orders record).
+- **Impact if unresolved:** the concrete in-flight PII **storage mechanism and retention**
+  (Task 11) and the terms-evidence **shape/storage/retention** (Tasks 4, 10, 19) stay
+  conditional. Buildable-now preservation is limited to **within-response-cycle, allowlisted
+  re-render** (no durable cross-request/refresh persistence). A discrete `checkout_abandoned`
+  scheduled mechanism (Task 16) stays conditional.
+- **Owner:** **YOU / product + legal/privacy** (POPIA/consumer-law decision — not technical
+  design).
+- **Recommended option:** keep checkout PII **ephemeral to the active checkout** (no durable
+  pre-order persistence); let the **Orders record** be the authoritative home for
+  contact/address + accepted-terms evidence once an order exists, with retention set by the
+  Orders/legal decision. **Reasoning:** minimises PII surface before an order exists and avoids a
+  second PII store; aligns with "cart is intent, order is the record." **Recommendation only.**
+
+### UQ-4 — Telephone required vs optional
+- **Decision required:** is the customer telephone number **mandatory** at checkout, or optional?
+- **Impact if unresolved:** Task 14 keeps telephone **parameterised** (both modes tested, no
+  default); AC-17 stays CONDITIONAL(UQ-4). Low blast radius — a one-line enforcement switch.
+- **Owner:** **YOU / product** (informed by what the eventual courier/Shipping contract needs);
+  Checkout must not invent a courier rule.
+- **Recommended option:** **required**, because SA courier delivery typically needs a contact
+  number for the driver. **Reasoning:** reduces failed deliveries; cheap to relax later.
+  **Recommendation only — not assumed; field stays parameterised until you decide.**
+
+## B. Decisions needed from you (vs resolvable in technical design)
+- **Need your decision (business/legal):** UQ-1 (tax/final payable), UQ-3
+  (privacy/retention/evidence), UQ-4 (telephone required?), and the UQ-2 **sequencing/priority**
+  of Orders/Payments/Shipping. Also: approval of the **Task 16 analytics event set** (names,
+  payloads, abandonment window/mechanism) which remains a proposal.
+- **Resolvable in technical design (within the owning future spec, not here):** the UQ-2 Orders
+  **contract shape** (idempotency key issuance + reconciliation endpoint) — defined by the
+  Orders spec; Checkout's Task 12B/14 then consume it.
+
+## C. Implementation-readiness breakdown
+
+### C.1 Safe to implement now (PROCEED; dev/test only where stubs are involved)
+- Task 1 (contract interfaces), 2 (domain), 3 (domain tests), 4 (read models incl. client-vs-
+  server-evidence split), 5 (error model), 6 (read-through), 7 (price-ack vs unavailable-block),
+  8 (interim amount + monetary-input policy — **interim only**), 9 (quote consume + invalidation),
+  10 (terms + separate privacy notice **structure**), 11 (**within-response-cycle allowlisted**
+  preservation only), 12A (**single-handler guard only**), 13 (**dev/test-stub orchestration
+  only**, incl. UQ-1 production-boundary guard test), 14 (boundary validation + optional-
+  reference shape handling), 15 (UI), 16 (allow-list guard + observable triggers; **event set a
+  proposal**), 17 (SEO), 18 (observability), 20 (architecture tests), 21/22/23 (DB-free tests for
+  the buildable-now scope), 25 (**dev/test-stub** E2E), 26 (CI for DB-free + dev/test).
+
+### C.2 Blocked until a specific open question resolves
+- **BLOCKED(UQ-1):** production final-payable (part of Task 8), production submit/handoff and
+  production payment initiation (Task 13), production E2E (Task 25), production DoD (Task 27).
+- **CONDITIONAL(UQ-3):** durable PII persistence/retention (Task 11), terms-evidence shape/
+  storage/retention (Tasks 4/10/19), scheduled `checkout_abandoned` mechanism (Task 16).
+- **CONDITIONAL(UQ-4):** telephone enforcement (Task 14 / AC-17).
+
+### C.3 Require an approved Orders contract (UQ-2)
+- Task 12B (signal derivation + semantics + forwarding + cross-request reuse + uncertain-outcome
+  recovery + reconciliation), Task 14's **state-based** reference handling, Task 19 persistence
+  placement, Task 24 DB-backed checkout integration (only if persistence approved), and the
+  **real (non-stub)** portions of Tasks 13/25/26.
+
+### C.4 Rework risk if implementation starts prematurely
+- **Idempotency:** building any cross-request/reconciliation logic before the Orders contract
+  (UQ-2) risks a competing mechanism that must be torn out — keep strictly to 12A now.
+- **Final payable/tax:** wiring any amount into a production handoff before UQ-1 risks charging
+  an incomplete total — keep the production path gated.
+- **PII storage:** choosing a durable store before UQ-3 risks a non-compliant retention model —
+  keep preservation within the response cycle only.
+- **Analytics:** emitting the proposed event set before approval risks allow-list churn and a
+  PII/semantics rework — treat Task 16's set as a proposal.
+- **Telephone:** hard-coding required/optional before UQ-4 risks validation rework — keep
+  parameterised.
+
+## D. Architectural-ownership confirmation (unchanged)
+- **Checkout** orchestrates the checkout process (collect → validate/revalidate → quote →
+  review → terms → dev/test handoff); it implements none of Orders/Payments/Shipping's
+  authoritative responsibilities.
+- **Orders** owns **authoritative deduplication, uncertain-outcome recovery, and
+  reconciliation**. Checkout adds no competing authoritative mechanism and no order model.
+- **Task 12A** remains a **state-free, single-handler usability guard** (no signal derivation/
+  forwarding, no retry classification, no replay protection).
+- **Task 12B** remains **CONDITIONAL(UQ-2)** and the approved Orders contract.
+- **Dev/test stubs** are never presented as production guarantees (BR-STUB-1..4).
+
+## E. AC-12 / AC-13 scope confirmation (unchanged, preserved)
+- **AC-12 (failed order creation):** buildable-now = safe recoverable state + allowlisted-data
+  preservation + single-handler guard (no second `createPendingOrder` in one handler). **Not**
+  cross-request duplicate prevention and **not** authoritative recovery (those are
+  CONDITIONAL(UQ-2) / 12B + Orders; authoritative guarantee verified by Orders' own tests).
+- **AC-13 (uncertain outcome):** no blind retry, no new signal while a prior attempt may be
+  outstanding, safe recoverable state; authoritative reconciliation is Orders-owned and
+  CONDITIONAL(UQ-2).
+- **AC-10 (duplicate submission / one-pending-order):** authoritative guarantee is Orders'.
+- The distinction between **single-handler safe handling** and **authoritative cross-request
+  duplicate prevention / uncertain-outcome recovery** is preserved exactly as in the task bodies.
+
+## F. Proposed spec changes (NONE applied; listed for your decision)
+No wording changes are proposed to the task bodies or acceptance criteria at this time — the
+AC-12/AC-13 split and the 12A/12B boundary are already correct. The only pending edits are the
+ones **contingent on your decisions**, which I will apply **only after** you decide:
+- **On UQ-1 resolution:** update Task 8 (final-payable computation), Task 13 (unblock production
+  submit/handoff), AC-14/AC-1 status, Task 27 DoD.
+- **On UQ-2 resolution:** finalise Task 12B, Task 14 state-based reference handling, Task 19
+  persistence placement, Task 24 scope, Tasks 13/25/26 real-contract portions.
+- **On UQ-3 resolution:** finalise Task 11 storage/retention and Tasks 4/10/19 terms-evidence.
+- **On UQ-4 resolution:** set Task 14 telephone enforcement and finalise AC-17.
+- **On analytics approval:** lock the Task 16 event names/payloads/abandonment mechanism.
+
+## G. Decisions I need from you before this spec can be approved
+1. **UQ-1 (tax / final payable)** — required for any production path.
+2. **UQ-2 sequencing** — confirm Orders spec is next and that Orders owns the idempotency key +
+   reconciliation contract.
+3. **UQ-3 (privacy/retention/terms-evidence)** — PII retention + where acceptance evidence lives.
+4. **UQ-4 (telephone required?)** — required vs optional.
+5. **Task 16 analytics event set** — approve/adjust the proposed names, payloads, and the
+   abandonment window + (downstream-inference) mechanism.
+
+Until items 1–5 are decided, the spec stays **Tasks — DRAFT FOR REVIEW**; conditional/blocked
+tasks remain conditional/blocked; nothing is implemented.
+
+---
+
+# Review Addendum II — UQ-2 Idempotency Ownership Clarification + Consistency Review (additive; no task/AC/status change)
+
+> Analysis only. No task body, acceptance criterion, dependency, ownership boundary, or status
+> is changed. Spec remains **Tasks — DRAFT FOR REVIEW**. UQ-1..UQ-4 remain unresolved. The
+> wording changes in §H are **proposed, contingent on your UQ-2 decision**, and are NOT applied.
+
+## H. UQ-2 idempotency ownership — reconciling Task 12B with your preferred direction
+
+**Your preferred direction (recorded, not yet an approved requirement):**
+1. **Orders** owns authoritative idempotency-**key issuance**, deduplication, and
+   uncertain-outcome reconciliation.
+2. **Checkout** consumes and forwards an **opaque** correlation reference per the approved
+   Orders contract, and does **not** interpret it.
+3. Checkout introduces **no** competing authoritative idempotency mechanism.
+4. **Orders** determines whether a submission is a **retry** or a **genuinely new** order.
+
+**The inconsistency you spotted (confirmed):** Task 12B currently assigns **signal derivation
+and meaningful signal semantics (retry-vs-new)** to Checkout. That contradicts items 1 and 4
+above. Your preferred direction removes derivation/semantics from Checkout and leaves Checkout
+as a **forwarder of an Orders-owned opaque reference**.
+
+### H.1 Effect on each task / AC (smallest necessary wording changes — PROPOSED, contingent on UQ-2)
+These are proposals to apply **only after** you approve the UQ-2 direction. Not applied now.
+
+- **Task 12B** — *Current:* "owns signal derivation AND the meaningful signal semantics
+  (retry-vs-new) + forwarding." *Proposed (on approval):* retitle to **"Consume + forward the
+  Orders-owned opaque correlation reference; surface Orders' reconciliation outcome"** and
+  **remove signal derivation and retry-vs-new determination from Checkout**. 12B becomes: obtain/
+  forward the opaque reference exactly as the Orders contract specifies, and consume Orders'
+  retry/new + reconciliation results. Rules 1–5 are reworded so the **retry-vs-new decision and
+  reconciliation are Orders'**, Checkout only forwards and reacts. Remains **CONDITIONAL(UQ-2)**.
+- **Task 14** — *Current:* optional client-carried reference is shape-validated, untrusted,
+  malformed→treated-as-absent (buildable now); state-based validation deferred. *Proposed
+  (on approval):* keep buildable-now handling **unchanged**, and clarify the conditional half to
+  "**forward the opaque Orders-issued reference** per the approved contract" rather than
+  "validate against stored correlation state." Net effect: small — the client-supplied optional
+  reference stays untrusted; the authoritative reference is Orders-issued.
+- **Task 19** — *Current:* decide whether Checkout persists a **non-authoritative correlation**.
+  *Proposed (on approval):* if Orders issues/owns the key, a Checkout-side correlation store is
+  **likely unnecessary**; Task 19 most plausibly resolves to **"no Checkout persistence"** for
+  idempotency (terms-evidence storage is a separate UQ-3 question). This **reduces** scope and
+  removes a potential store. Still approval-gated; no change applied now.
+- **AC-10 (duplicate submission → one pending order)** — *No weakening.* Checkout's part shrinks
+  to: single-handler guard (12A) + forward the Orders-owned reference. The **authoritative
+  one-pending-order guarantee stays entirely Orders'** (verified by Orders' own tests). Proposed
+  row edit: change "12B (signal derivation + semantics + cross-request reuse)" to "12B (forward
+  Orders-owned reference; consume Orders' dedup result)."
+- **AC-13 (uncertain outcome)** — *No weakening.* Checkout still: no blind retry, no new key,
+  safe recoverable state; **reconciliation/retry-vs-new becomes explicitly Orders-owned** and
+  consumed by Checkout. Proposed row edit: note "retry-vs-new + reconciliation = Orders; Checkout
+  forwards + displays safe state."
+
+### H.2 Conflict check vs approved Design §5.5 and Requirements
+- **Design §5.5** is titled "Submission guard + idempotency signal (**Checkout's
+  responsibility**)" and describes a **server-derived** signal with retry rules, **but** its
+  rule 4 already defers reconciliation "through the eventual Orders contract" and rule 5 assigns
+  **authoritative deduplication and uncertain-outcome recovery to Orders**. Your preferred
+  direction is **compatible with rules 4–5** but **narrows** §5.5's implication that Checkout
+  derives the signal. **This is a Design-wording refinement that requires your explicit approval
+  to the Design** — I have **not** changed the Design. Flagged as **DESIGN-ALIGN-1** below.
+- **Requirements FR-19 / FR-19a / FR-20:** FR-19 = Checkout guards resubmission and **forwards a
+  stable idempotency signal**; FR-19a/FR-20 = **Orders owns authoritative dedup + uncertain-
+  outcome recovery**. Your preferred direction is **fully consistent** with FR-19a/FR-20 and with
+  FR-19's "forwards a signal" (forwarding an Orders-issued opaque reference still satisfies
+  "forwards a stable signal"). **No Requirements conflict.**
+- **DESIGN-ALIGN-1 (needs your decision):** approve refining Design §5.5 so the idempotency
+  **signal/key is Orders-issued and Checkout-forwarded (opaque)**, rather than Checkout-derived.
+  If you approve, I will (separately, with your go-ahead) update Design §5.5 wording and then
+  apply the §H.1 Tasks edits. Until then, both stay as-is and CONDITIONAL(UQ-2).
+
+### H.3 Smallest-change summary
+Your direction **simplifies** Checkout (removes derivation + retry-vs-new), **strengthens** the
+Orders boundary, and **reduces** likely Task 19 scope. It touches Tasks 12B, 14, 19 and the
+AC-10/AC-13 reconciliation rows — all currently CONDITIONAL(UQ-2), so no buildable-now task
+changes. One Design §5.5 wording refinement (DESIGN-ALIGN-1) needs your approval; no Requirement
+changes.
+
+## I. UQ-1 — recommendation kept as recommendation only (no assumption)
+The VAT-inclusive approach in Addendum §A/UQ-1 is a **recommendation only**. **No VAT rate,
+tax-inclusive catalogue pricing, or tax calculation is assumed or implemented.** Final payable
+stays BLOCKED(UQ-1) (Tasks 8/13/25/27).
+
+**What our finance/tax adviser must confirm before the final payable can be implemented:**
+1. Applicable tax type/rate(s) (e.g. ZA VAT standard rate) and effective date.
+2. Whether catalogue prices are **tax-inclusive** or **tax-exclusive**.
+3. Whether **delivery** is taxable and at what rate.
+4. Tax treatment of any future zero-rated/exempt items (even if none today, the rule).
+5. Rounding rule (per-line vs per-order; rounding direction) in integer ZAR cents.
+6. Required **display/breakdown** on the summary + any invoice/receipt tax-line obligations.
+7. Tax **registration/number display** obligations, if any.
+8. The authoritative definition of the **final payable** figure handed to Orders/Payments.
+Until all are confirmed, tax stays uncomputed and the interim amount remains non-final.
+
+## J. UQ-3 and UQ-4 — recommendations held, not adopted
+- **UQ-3 (assessment):** keeping checkout PII **ephemeral before order creation** and placing
+  authoritative customer + terms-acceptance evidence **with Orders once an order exists** is
+  **sound and low-risk**: it minimises pre-order PII surface, avoids a second authoritative PII
+  store, and aligns with "cart = intent, order = record." **Caveat:** it depends on the Orders
+  record existing at the moment evidence must be captured — confirm the Orders contract captures
+  accepted-terms version + timestamp at pending-order creation. Still **CONDITIONAL(UQ-3)**;
+  **recommendation only, not adopted.** Buildable-now preservation stays within-response-cycle
+  allowlisted re-render (Task 11); no durable store assumed.
+- **UQ-4 (held):** telephone requiredness **remains parameterised** (Task 14), both modes
+  tested, no default; **AC-17 stays CONDITIONAL(UQ-4)** until you approve required vs optional.
+
+## K. Task 16 analytics — remains unapproved
+The proposed event names, payloads, and abandonment approach in Task 16 **remain a proposal
+pending your explicit approval**. The allow-list guard + observable-trigger governance is
+buildable now; the **discrete event set and the abandonment window/mechanism are not approved**
+and must not be treated as approved.
+
+## L. Whole-document consistency review (issues found, with references)
+- **L-1 (RESOLVE ON UQ-2 — real inconsistency):** Task **12B** objective and the **AC-10**/
+  **AC-13** reconciliation rows assign **signal derivation + retry-vs-new semantics to
+  Checkout**, which contradicts your preferred UQ-2 direction and the
+  Orders-owns-dedup/recovery boundary (FR-19a/FR-20). Also surfaces in **Notes/non-expansion**
+  ("Signal derivation, meaning, forwarding … are 12B") and **Deferred/conditional** ("12B owns
+  signal derivation, meaningful semantics"). *Action:* apply §H.1 wording **after** you approve
+  the UQ-2 direction + DESIGN-ALIGN-1. All affected items are **CONDITIONAL(UQ-2)**, so none is
+  a buildable-now contradiction today, but they must be reconciled before 12B is implemented.
+- **L-2 (no issue — verified):** No acceptance criterion marked PROCEED promises
+  conditional/blocked functionality. AC-1/AC-11/AC-12/AC-14 production aspects are explicitly
+  BLOCKED(UQ-1); AC-10/AC-13 authoritative aspects are explicitly CONDITIONAL(UQ-2); AC-15/15a
+  event set is explicitly pending approval; AC-17 is CONDITIONAL(UQ-4). No over-promise found.
+- **L-3 (no issue — verified):** Dependency graph remains acyclic: **12A → 19 → 12B**; 19 does
+  not depend on 12B; a "no Checkout persistence" outcome (now **more likely** under §H.1) still
+  leaves 12B gated on the approved Orders contract — **no cycle**, and §H.1 **reduces** rework
+  risk (fewer Checkout idempotency internals to build/tear out).
+- **L-4 (watch — recommendation vs requirement):** The Addendum §A recommendations (ZA VAT;
+  Orders-issued key; ephemeral PII; telephone required) are labelled "recommendation only." They
+  are **not** approved requirements. Confirmed none has leaked into a task body as an approved
+  rule: tax stays BLOCKED(UQ-1); telephone stays parameterised (Task 14); PII stays
+  within-response-cycle (Task 11); idempotency ownership stays CONDITIONAL(UQ-2). This addendum
+  records your **preferred direction** for UQ-2 as *preferred*, still requiring formal approval
+  (DESIGN-ALIGN-1) before any wording change.
+- **L-5 (no issue — verified):** AC-12/AC-13 single-handler-vs-authoritative distinction and the
+  Checkout/Orders ownership boundary are intact in all task bodies and both addenda.
+
+## M. Decisions I still need from you (unchanged list + the new alignment item)
+1. **UQ-1** tax / final payable (see §I checklist).
+2. **UQ-2** — confirm your preferred direction (Orders issues/owns the opaque key; Checkout
+   forwards) **and** approve **DESIGN-ALIGN-1** (refine Design §5.5 wording accordingly). On
+   approval I will update Design §5.5 and apply the §H.1 Tasks edits.
+3. **UQ-3** privacy/retention/terms-evidence (see §J).
+4. **UQ-4** telephone required vs optional.
+5. **Task 16** analytics event set + abandonment approach.
+No edits to task bodies, ACs, Design, or Requirements have been made in this addendum.

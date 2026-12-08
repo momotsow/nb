@@ -1,0 +1,183 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1. Cart domain rules": [
+      {
+        "executionId": "8e9cc6e2-ac27-430c-bb6e-da56fdf9b96e",
+        "chatSessionId": "sess_891f9c58-088a-49ca-8479-1977d53a6f4b",
+        "timestamp": 1795358651970
+      },
+      {
+        "executionId": "8e9cc6e2-ac27-430c-bb6e-da56fdf9b96e",
+        "chatSessionId": "sess_891f9c58-088a-49ca-8479-1977d53a6f4b",
+        "timestamp": 1795358775995
+      }
+    ],
+    "2. Schema and migration `cart_init`": [
+      {
+        "executionId": "751f7bb7-d740-4ce7-98df-8841dfbdb54d",
+        "chatSessionId": "sess_7a26aaf3-33b9-449a-b70f-c45d035bb39a",
+        "timestamp": 1795358792738
+      },
+      {
+        "executionId": "751f7bb7-d740-4ce7-98df-8841dfbdb54d",
+        "chatSessionId": "sess_7a26aaf3-33b9-449a-b70f-c45d035bb39a",
+        "timestamp": 1795359014298
+      }
+    ],
+    "3. Token and cookie utilities": [
+      {
+        "executionId": "f370cf93-a78b-43d2-9675-5f0e77461574",
+        "chatSessionId": "sess_c5ad6778-931b-47cc-aa95-17a1c8e39684",
+        "timestamp": 1795359035353
+      },
+      {
+        "executionId": "f370cf93-a78b-43d2-9675-5f0e77461574",
+        "chatSessionId": "sess_c5ad6778-931b-47cc-aa95-17a1c8e39684",
+        "timestamp": 1795359124973
+      }
+    ],
+    "4. Cart data layer": [
+      {
+        "executionId": "ed6ebb77-7a07-418e-aa8f-f28989d518f9",
+        "chatSessionId": "sess_bae004d2-f17a-45bd-8769-9ad0f3b4bfb7",
+        "timestamp": 1795359151426
+      }
+    ],
+    "5. Rate limiter": [
+      {
+        "executionId": "58a215e7-267f-49f3-8122-c3d357b4cbd1",
+        "chatSessionId": "sess_aa57ae62-7682-407e-a1a9-dbd828c4f8ee",
+        "timestamp": 1795362874569
+      },
+      {
+        "executionId": "58a215e7-267f-49f3-8122-c3d357b4cbd1",
+        "chatSessionId": "sess_aa57ae62-7682-407e-a1a9-dbd828c4f8ee",
+        "timestamp": 1795363153433
+      }
+    ],
+    "6. Cart application service and read model": [
+      {
+        "executionId": "cb0c1516-a6d5-47ec-98f0-85fc4ed507d6",
+        "chatSessionId": "sess_b554a426-4289-45eb-95d7-323386844168",
+        "timestamp": 1795363209583
+      },
+      {
+        "executionId": "cb0c1516-a6d5-47ec-98f0-85fc4ed507d6",
+        "chatSessionId": "sess_b554a426-4289-45eb-95d7-323386844168",
+        "timestamp": 1795363480064
+      }
+    ],
+    "7. Analytics events": [
+      {
+        "executionId": "6ece6b2a-0727-4480-813a-ae7f776eb2a6",
+        "chatSessionId": "sess_3d368478-f078-4130-b6ab-1215ec34cd62",
+        "timestamp": 1795363503194
+      },
+      {
+        "executionId": "6ece6b2a-0727-4480-813a-ae7f776eb2a6",
+        "chatSessionId": "sess_3d368478-f078-4130-b6ab-1215ec34cd62",
+        "timestamp": 1795363654999
+      }
+    ],
+    "8. Server actions": [
+      {
+        "executionId": "bbda133c-8b4a-4f27-8bc1-c3008d964f7f",
+        "chatSessionId": "sess_a83bd9c2-e564-4133-99a0-089b14349b8a",
+        "timestamp": 1795363686803
+      },
+      {
+        "executionId": "bbda133c-8b4a-4f27-8bc1-c3008d964f7f",
+        "chatSessionId": "sess_a83bd9c2-e564-4133-99a0-089b14349b8a",
+        "timestamp": 1795363923950
+      }
+    ],
+    "9. Cart UI components": [
+      {
+        "executionId": "b0ba4b5d-1da7-4c7d-b628-7958c6ced2d9",
+        "chatSessionId": "sess_d00b8011-d0b6-4858-aea5-8a7796b28659",
+        "timestamp": 1795363952900
+      },
+      {
+        "executionId": "b0ba4b5d-1da7-4c7d-b628-7958c6ced2d9",
+        "chatSessionId": "sess_d00b8011-d0b6-4858-aea5-8a7796b28659",
+        "timestamp": 1795364303866
+      }
+    ],
+    "10. `/cart` page and header badge": [
+      {
+        "executionId": "cc8c4c85-5094-4883-9f4c-32387a4df3dc",
+        "chatSessionId": "sess_8d1c5201-0db0-434b-a211-19b2d321aae2",
+        "timestamp": 1795364357773
+      },
+      {
+        "executionId": "cc8c4c85-5094-4883-9f4c-32387a4df3dc",
+        "chatSessionId": "sess_8d1c5201-0db0-434b-a211-19b2d321aae2",
+        "timestamp": 1795364622730
+      }
+    ],
+    "11. Replace Spec 2 add-to-cart slot": [
+      {
+        "executionId": "c86edb8c-252f-409b-bdfe-ea8e22f94217",
+        "chatSessionId": "sess_18b8e21c-9ca3-4fdb-b40c-3ef84874fde6",
+        "timestamp": 1795364702680
+      },
+      {
+        "executionId": "66f463f6-d910-4fb3-a914-43b17f196267",
+        "chatSessionId": "sess_1c1af92c-681f-431a-ac93-68b6bbbf0b47",
+        "timestamp": 1795514004725
+      },
+      {
+        "executionId": "525e5edc-5a97-4f90-8bb2-02709ca8a66a",
+        "chatSessionId": "sess_c031778a-5ea9-4587-a662-83e9134b9870",
+        "timestamp": 1795514014655
+      },
+      {
+        "executionId": "525e5edc-5a97-4f90-8bb2-02709ca8a66a",
+        "chatSessionId": "sess_c031778a-5ea9-4587-a662-83e9134b9870",
+        "timestamp": 1795514123706
+      }
+    ],
+    "12. Observability": [
+      {
+        "executionId": "98746218-653e-44ba-861f-b31e1231eaa0",
+        "chatSessionId": "sess_ea4dbe64-23d3-4f4e-ad9b-a5439dcb3cee",
+        "timestamp": 1795771250251
+      },
+      {
+        "executionId": "98746218-653e-44ba-861f-b31e1231eaa0",
+        "chatSessionId": "sess_ea4dbe64-23d3-4f4e-ad9b-a5439dcb3cee",
+        "timestamp": 1795771503001
+      }
+    ],
+    "13. E2E and architecture tests": [
+      {
+        "executionId": "dc41bfd1-3954-4343-afb6-f3816bd31569",
+        "chatSessionId": "sess_ab069e36-f28c-47c1-aed6-53bcb5bd188b",
+        "timestamp": 1795771582529
+      },
+      {
+        "executionId": "dc41bfd1-3954-4343-afb6-f3816bd31569",
+        "chatSessionId": "sess_ab069e36-f28c-47c1-aed6-53bcb5bd188b",
+        "timestamp": 1795776696642
+      }
+    ],
+    "14. Definition of Done gate": [
+      {
+        "executionId": "b1966bd1-fba4-4258-8518-c8ff7805b0b8",
+        "chatSessionId": "sess_9f1f4c10-046a-4f08-8fe4-b43d82005474",
+        "timestamp": 1795777741644
+      },
+      {
+        "executionId": "a1c78a07-9be8-41ef-8cdd-9335dc6c1b50",
+        "chatSessionId": "sess_802f3dad-715d-4fad-b5b4-ef4b146da128",
+        "timestamp": 1796713439780
+      },
+      {
+        "executionId": "74a1bf8e-3722-4672-ac8a-c4702a5a5c2d",
+        "chatSessionId": "sess_802f3dad-715d-4fad-b5b4-ef4b146da128",
+        "timestamp": 1796715951827
+      }
+    ]
+  }
+}
