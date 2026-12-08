@@ -83,6 +83,8 @@ model ProductVariant {
   widthMm     Int?
   heightMm    Int?
   active      Boolean @default(true)
+
+  cartItems CartItem[]
 }
 
 model ProductImage {
@@ -122,4 +124,37 @@ model RelatedProduct {
   to     Product @relation("to", fields: [toId], references: [id], onDelete: Cascade)
 
   @@id([fromId, toId])
+}
+
+// Spec 3: anonymous, cookie-token carts. Only the SHA-256 of the token is stored.
+model Cart {
+  id        String     @id @default(cuid())
+  tokenHash String     @unique // SHA-256 of the opaque cookie token
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  expiresAt DateTime // now + 30 days, slid on mutation
+  items     CartItem[]
+
+  @@index([expiresAt])
+}
+
+model CartItem {
+  id                 String         @id @default(cuid())
+  cartId             String
+  cart               Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variantId          String
+  variant            ProductVariant @relation(fields: [variantId], references: [id])
+  quantity           Int // 1..99, also enforced by a CHECK constraint in the migration
+  lastSeenPriceCents Int // change detection only; never displayed
+  createdAt          DateTime       @default(now())
+
+  @@unique([cartId, variantId])
+}
+
+model RateLimitBucket {
+  key         String
+  windowStart DateTime
+  count       Int
+
+  @@id([key, windowStart])
 }

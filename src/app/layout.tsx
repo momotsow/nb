@@ -5,6 +5,7 @@ import { Footer } from "@/ui/shell/Footer";
 import { Header } from "@/ui/shell/Header";
 import { SkipLink } from "@/ui/shell/SkipLink";
 import { THEME_INIT_SCRIPT } from "@/ui/shell/theme";
+import { HeaderCartBadge } from "./_components/HeaderCartBadge";
 import "./globals.css";
 
 const cormorant = Cormorant_Garamond({
@@ -50,7 +51,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="min-h-full flex flex-col">
         <SkipLink />
-        <Header />
+        <Header cartSlot={<HeaderCartBadge />} />
         <main id="main" className="flex flex-1 flex-col">
           {children}
         </main>

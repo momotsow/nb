@@ -5,6 +5,7 @@ import { serialiseJsonLd } from "@/lib/seo";
 import { VariantSelector } from "@/ui/catalogue";
 import { Notice } from "@/ui/primitives/Notice";
 import { productJsonLd } from "../../_lib/seo";
+import { addToCartAction } from "../../cart/actions";
 
 /**
  * Price, availability and the (inert) add-to-cart slot. Availability is read fresh here, outside
@@ -49,6 +50,7 @@ export async function ProductPurchase({ product }: { product: ProductDetailView 
         variants={variants}
         defaultVariantId={def?.id ?? product.defaultVariantId}
         availabilityDegraded={live.degraded}
+        addToCartAction={addToCartAction}
       />
     </div>
   );

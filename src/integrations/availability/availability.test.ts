@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  assertAvailabilityConfiguredForBoot,
   getAvailabilityProvider,
   registerAvailabilityProvider,
   resetAvailabilityProviderForTests,
@@ -77,5 +78,23 @@ describe("getAvailabilityProvider", () => {
     const real = createStubAvailabilityProvider({});
     registerAvailabilityProvider(real);
     expect(getAvailabilityProvider("production")).toBe(real);
+  });
+});
+
+describe("assertAvailabilityConfiguredForBoot", () => {
+  afterEach(resetAvailabilityProviderForTests);
+
+  it("refuses to start in production with nothing registered", () => {
+    expect(() => assertAvailabilityConfiguredForBoot("production")).toThrow(/Refusing to start/);
+  });
+
+  it("passes in production when an implementation is registered", () => {
+    registerAvailabilityProvider(createStubAvailabilityProvider({}));
+    expect(() => assertAvailabilityConfiguredForBoot("production")).not.toThrow();
+  });
+
+  it("does not block non-production environments", () => {
+    expect(() => assertAvailabilityConfiguredForBoot("development")).not.toThrow();
+    expect(() => assertAvailabilityConfiguredForBoot("ci")).not.toThrow();
   });
 });

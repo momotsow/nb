@@ -187,6 +187,18 @@
         "chatSessionId": "sess_d98bc281-fc82-4d1b-9ca0-fb4e42112a52",
         "timestamp": 1795353940324
       }
+    ],
+    "17. Definition of Done gate": [
+      {
+        "executionId": "2b63da3f-9f72-47e3-9c32-ac224410b04b",
+        "chatSessionId": "sess_1fbc51c2-8949-426e-b770-a7837a53d0c0",
+        "timestamp": 1795356937816
+      },
+      {
+        "executionId": "2b63da3f-9f72-47e3-9c32-ac224410b04b",
+        "chatSessionId": "sess_1fbc51c2-8949-426e-b770-a7837a53d0c0",
+        "timestamp": 1795357799073
+      }
     ]
   }
 }

@@ -80,6 +80,10 @@ describe("catalogue events", () => {
     collection_viewed: { collectionSlug: "spring" },
     category_viewed: { categorySlug: "oils" },
     product_relationship_clicked: { fromProductId: "p1", toProductId: "p2" },
+    add_to_cart: { variantId: "v1", quantity: 2, clamped: false },
+    cart_viewed: { lineCount: 1, hasUnavailable: false, anyPriceUpdated: true },
+    cart_quantity_updated: { variantId: "v1", quantity: 3 },
+    remove_from_cart: { variantId: "v1" },
   } as const;
 
   beforeEach(() => {
@@ -87,7 +91,8 @@ describe("catalogue events", () => {
     report.mockClear();
   });
 
-  it("registers exactly the five catalogue events", () => {
+  it("registers exactly nine events: five catalogue plus four cart", () => {
+    expect(Object.keys(ALLOWED_EVENTS)).toHaveLength(9);
     expect(Object.keys(ALLOWED_EVENTS).sort()).toEqual(Object.keys(valid).sort());
   });
 

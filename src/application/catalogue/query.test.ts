@@ -83,10 +83,13 @@ describe("rate limiting", () => {
     expect((await l.check("k", 2, 60)).allowed).toBe(true);
   });
 
-  it("refuses to be constructed or resolved in production", () => {
+  it("refuses to construct the in-memory limiter in production and uses Postgres instead", () => {
     expect(() => createInMemoryDevRateLimiter({ appEnv: "production" })).toThrow(/production/);
     resetRateLimiterForTests();
-    expect(() => getRateLimiter("production")).toThrow(/production/);
+    vi.stubEnv("DATABASE_URL", "postgresql://u:p@localhost:5432/db");
+    const limiter = getRateLimiter("production");
+    expect(typeof limiter.check).toBe("function");
+    vi.unstubAllEnvs();
   });
 
   it("prefers a registered limiter, including in production", () => {

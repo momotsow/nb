@@ -12,7 +12,9 @@ const url = process.env.TEST_DATABASE_URL;
 const P = `t${Date.now().toString(36)}-`;
 const id = (s: string) => `${P}${s}`;
 
-describe.skipIf(!url)("catalogue data layer (postgres)", () => {
+// Longer per-test timeout: several sequential round trips per test against a remote dev
+// database (e.g. Neon) can exceed the 5 s default on latency alone.
+describe.skipIf(!url)("catalogue data layer (postgres)", { timeout: 30_000 }, () => {
   let db: PrismaClient;
   let data: CatalogueData;
 

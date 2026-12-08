@@ -12,6 +12,9 @@ export const ALLOWED_TABLES: readonly string[] = [
   "ProductImage",
   "ProductAttribute",
   "RelatedProduct",
+  "Cart",
+  "CartItem",
+  "RateLimitBucket",
   "_prisma_migrations",
 ];
 

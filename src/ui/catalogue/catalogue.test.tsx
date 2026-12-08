@@ -105,7 +105,8 @@ describe("VariantSelector", () => {
   it("announces the new selection through the live region", async () => {
     const user = userEvent.setup();
     render(<VariantSelector variants={variants} defaultVariantId="v1" />);
-    const region = screen.getByRole("status");
+    // The selector's region comes first; the add-to-cart button owns a second one.
+    const region = screen.getAllByRole("status")[0] as HTMLElement;
     expect(region.textContent).toBe("");
     await user.click(screen.getByRole("radio", { name: "Medium" }));
     await waitFor(() => expect(region.textContent).toMatch(/Medium.*Low stock/));

@@ -12,7 +12,7 @@ describe("verifyTables", () => {
     "Order",
     "OrderItem",
     "Payment",
-    "Cart",
+    "CartHistory",
     "User",
     "Discount",
   ])("flags %s as forbidden", (name) => {

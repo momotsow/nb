@@ -92,8 +92,13 @@ export function violations(root: string): string[] {
 }
 
 describe("architecture boundaries", () => {
-  it("has no layer violations in src", () => {
-    expect(violations(resolve("src"))).toEqual([]);
+  // One scan of src shared by every test: parsing every file is the slow part, and under a
+  // loaded full-suite run repeated scans exceed the default timeout.
+  let cached: string[] | undefined;
+  const srcViolations = () => (cached ??= violations(resolve("src")));
+
+  it("has no layer violations in src", { timeout: 30_000 }, () => {
+    expect(srcViolations()).toEqual([]);
   });
 
   // Spec 2 folders must exist and be covered by the layer rules (R3.3).
@@ -117,16 +122,45 @@ describe("architecture boundaries", () => {
     }
   });
 
-  it("keeps Prisma, drivers and provider SDKs out of ui, routes, application and domain", () => {
+  // Spec 3 folders (T-6): must exist, have sources, and obey the same layer rules.
+  it("covers the cart and rate-limit folders and routes", () => {
     const src = resolve("src");
-    const bad = violations(src).filter(
+    const covered = [
+      "domain/cart",
+      "data/cart",
+      "data/ratelimit",
+      "integrations/ratelimit",
+      "integrations/cart-token",
+      "application/cart",
+      "ui/cart",
+      "app/(store)/cart",
+    ];
+    for (const dir of covered) {
+      const abs = join(src, ...dir.split("/"));
+      expect(statSync(abs).isDirectory(), `${dir} exists`).toBe(true);
+      expect(
+        files(abs).filter((f) => /\.(ts|tsx)$/.test(f)).length,
+        `${dir} has sources`,
+      ).toBeGreaterThan(0);
+    }
+    const bad = srcViolations().filter((v) => covered.some((dir) => v.startsWith(`${dir}/`)));
+    expect(bad).toEqual([]);
+  });
+
+  it("keeps ui/cart free of Prisma, provider SDKs, data, integrations and route imports (S-5)", () => {
+    const bad = srcViolations().filter((v) => v.startsWith("ui/cart/"));
+    expect(bad).toEqual([]);
+  });
+
+  it("keeps Prisma, drivers and provider SDKs out of ui, routes, application and domain", () => {
+    const bad = srcViolations().filter(
       (v) => /^(ui|app|application|domain)\//.test(v) && /imports (Prisma|provider SDK)/.test(v),
     );
     expect(bad).toEqual([]);
   });
 
   it("keeps ui/catalogue free of data, integrations and route imports", () => {
-    const bad = violations(resolve("src")).filter((v) => v.startsWith("ui/catalogue/"));
+    const bad = srcViolations().filter((v) => v.startsWith("ui/catalogue/"));
     expect(bad).toEqual([]);
   });
 
@@ -147,6 +181,10 @@ describe("architecture boundaries", () => {
       write("data/x.ts", "export const x = 1;\n");
       write("ui/ok.tsx", 'import "@/application/z";\n');
       write("ui/catalogue/d.tsx", 'import "pg";\nimport "@/integrations/availability/stub";\n');
+      write(
+        "ui/cart/e.tsx",
+        'import { PrismaClient } from "@prisma/client";\nimport "@/data/cart";\nimport "@/integrations/cart-token/token";\n',
+      );
       const found = violations(tmp);
       expect(found).toEqual(
         expect.arrayContaining([
@@ -158,6 +196,9 @@ describe("architecture boundaries", () => {
           expect.stringContaining("application/c.ts (application) must not import ui"),
           expect.stringContaining("ui/catalogue/d.tsx (ui) imports provider SDK (pg)"),
           expect.stringContaining("ui/catalogue/d.tsx (ui) must not import integrations"),
+          expect.stringContaining("ui/cart/e.tsx (ui) imports Prisma"),
+          expect.stringContaining("ui/cart/e.tsx (ui) must not import data"),
+          expect.stringContaining("ui/cart/e.tsx (ui) must not import integrations"),
         ]),
       );
       expect(found.some((v) => v.includes("ui/ok.tsx"))).toBe(false);

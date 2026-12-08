@@ -4,7 +4,8 @@ import { useId, useState } from "react";
 import { cents, formatZar } from "@/domain/money/money";
 import { LiveRegion, useAnnouncer } from "../primitives/LiveRegion";
 import { Price } from "../primitives/Price";
-import { AddToCartSlot } from "./AddToCartSlot";
+import { AddToCartButton } from "../cart/AddToCartButton";
+import type { CartFormAction } from "../cart/types";
 import { AvailabilityNotice, availabilityText, DEGRADED_TEXT } from "./AvailabilityNotice";
 import type { VariantView } from "./types";
 
@@ -12,6 +13,8 @@ export type VariantSelectorProps = {
   variants: readonly VariantView[];
   defaultVariantId: string;
   availabilityDegraded?: boolean;
+  /** The add-to-cart server action, supplied by the route (ui must not import app). */
+  addToCartAction?: CartFormAction;
   /** Legend text for the radio group. */
   legend?: string;
 };
@@ -21,10 +24,10 @@ function statusMessage(variant: VariantView, degraded: boolean): string {
   return `${variant.name}, ${formatZar(cents(variant.priceCents))}. ${stock}.`;
 }
 
-function disabledReason(variant: VariantView, degraded: boolean): string {
+function disabledReason(variant: VariantView, degraded: boolean): string | undefined {
   if (degraded) return DEGRADED_TEXT;
   if (!variant.isPurchasable) return "This option is out of stock.";
-  return "Adding to cart is not available yet.";
+  return undefined;
 }
 
 /**
@@ -35,6 +38,7 @@ export function VariantSelector({
   variants,
   defaultVariantId,
   availabilityDegraded = false,
+  addToCartAction,
   legend = "Choose an option",
 }: VariantSelectorProps) {
   const groupName = useId();
@@ -43,6 +47,7 @@ export function VariantSelector({
   const selected = variants.find((v) => v.id === selectedId) ?? variants[0];
 
   if (!selected) return null;
+  const reason = disabledReason(selected, availabilityDegraded);
 
   return (
     <div className="flex flex-col gap-4">
@@ -75,9 +80,10 @@ export function VariantSelector({
       </p>
       <AvailabilityNotice availability={selected.availability} degraded={availabilityDegraded} />
       <LiveRegion message={message} />
-      <AddToCartSlot
+      <AddToCartButton
         variantId={selected.id}
-        disabledReason={disabledReason(selected, availabilityDegraded)}
+        {...(addToCartAction ? { action: addToCartAction } : {})}
+        {...(reason ? { disabledReason: reason } : {})}
       />
     </div>
   );

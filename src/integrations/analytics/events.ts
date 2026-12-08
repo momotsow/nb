@@ -23,6 +23,22 @@ export const ALLOWED_EVENTS = {
   collection_viewed: z.strictObject({ collectionSlug: slug }),
   category_viewed: z.strictObject({ categorySlug: slug }),
   product_relationship_clicked: z.strictObject({ fromProductId: id, toProductId: id }),
+  // Cart (Spec 3) events: variant ids, counts and flags only. No money, token or cart id (AN-1..AN-4).
+  add_to_cart: z.strictObject({
+    variantId: id,
+    quantity: z.number().int().min(1).max(99),
+    clamped: z.boolean(),
+  }),
+  cart_viewed: z.strictObject({
+    lineCount: count,
+    hasUnavailable: z.boolean(),
+    anyPriceUpdated: z.boolean(),
+  }),
+  cart_quantity_updated: z.strictObject({
+    variantId: id,
+    quantity: z.number().int().min(1).max(99),
+  }),
+  remove_from_cart: z.strictObject({ variantId: id }),
 } satisfies EventRegistry;
 
 export type EventRegistry = Record<string, z.ZodObject>;

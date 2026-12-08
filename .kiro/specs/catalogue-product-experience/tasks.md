@@ -78,6 +78,6 @@ Prerequisite: Spec 1 tasks 1-12 complete.
   - Extend architecture test to the new folders.
   - _Requirements: R3.3, section 5_
 
-- [ ] 17. Definition of Done gate
+- [x] 17. Definition of Done gate
   - Run all gates, record manual AT notes, update decision log (D-08 launch stance).
   - _Requirements: all_

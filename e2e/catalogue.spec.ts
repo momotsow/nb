@@ -15,6 +15,8 @@ async function expectNoAxeViolations(page: Page) {
 
 test.describe("catalogue journey (stub availability)", () => {
   test("shop → collection → product → search", async ({ page }) => {
+    // Four pages and three axe scans against a remote dev database, run alongside the cart suite.
+    test.setTimeout(90_000);
     // Shop lists seeded products.
     await page.goto("/shop");
     await expect(page.getByRole("heading", { level: 1, name: "Shop" })).toBeVisible();
